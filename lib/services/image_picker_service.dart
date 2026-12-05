@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'recycling_api_service.dart';
 
 class GalleryPickResult {
   final String? imagePath;
@@ -17,14 +18,13 @@ class GalleryPickResult {
   });
 }
 
-/// Handles picking product photos from the device gallery.
+/// Handles picking product photos from the device gallery or system camera
+/// while keeping the original image unchanged for AI API inference.
 class ImagePickerService {
   final ImagePicker _picker = ImagePicker();
 
   Future<GalleryPickResult> pickFromGallery() async {
     try {
-      // On Android 13+, Android's Photo Picker works without storage permission,
-      // while older Android versions may require storage/photos permission.
       if (Platform.isIOS) {
         final status = await Permission.photos.request();
         if (status.isPermanentlyDenied) {
@@ -35,15 +35,21 @@ class ImagePickerService {
         }
       }
 
+      // Do not pass imageQuality or maxWidth so the original image is preserved.
       final XFile? file = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 85,
-        maxWidth: 1600,
       );
 
       if (file == null) {
         return const GalleryPickResult();
       }
+
+      final validationError =
+          await RecyclingApiService.validateImageFile(file.path);
+      if (validationError != null) {
+        return GalleryPickResult(errorMessage: validationError);
+      }
+
       return GalleryPickResult(imagePath: file.path);
     } on PlatformException catch (e) {
       if (e.code == 'photo_access_denied' ||

@@ -12,6 +12,7 @@ class PointsProvider extends ChangeNotifier {
   List<VoucherItem> _vouchers = [];
   final Set<String> _confirmedScanIds = {};
   String _activeUid = '';
+  bool _isLoading = false;
   String? _errorMessage;
 
   PointsProvider(this._pointsService);
@@ -19,6 +20,7 @@ class PointsProvider extends ChangeNotifier {
   int get balance => _balance;
   List<PointsHistoryItem> get history => List.unmodifiable(_history);
   List<VoucherItem> get vouchers => List.unmodifiable(_vouchers);
+  bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
   int get totalScans =>
@@ -29,10 +31,13 @@ class PointsProvider extends ChangeNotifier {
 
   Future<void> loadForUser(String uid, {int? fallbackBalance}) async {
     _activeUid = uid;
+    _isLoading = true;
     _errorMessage = null;
     if (fallbackBalance != null) {
       _balance = fallbackBalance;
     }
+    notifyListeners();
+
     try {
       final data = await _pointsService.loadPoints(uid);
       _balance = data.balance;
@@ -42,9 +47,19 @@ class PointsProvider extends ChangeNotifier {
         ..clear()
         ..addAll(_history.map((e) => e.id));
     } catch (e) {
-      _errorMessage = 'Could not load points: $e';
+      _errorMessage = _friendlyFirebaseError(
+        e,
+        defaultPrefix: 'Could not sync points with Firestore',
+      );
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
-    notifyListeners();
+  }
+
+  Future<void> refreshPoints() async {
+    if (_activeUid.isEmpty) return;
+    await loadForUser(_activeUid);
   }
 
   bool isScanAlreadyAwarded(String scanId) {
@@ -52,7 +67,9 @@ class PointsProvider extends ChangeNotifier {
   }
 
   Future<bool> completeScanAndAwardPoints(ScanResultModel scanResult) async {
-    if (_activeUid.isEmpty || _confirmedScanIds.contains(scanResult.scanId)) {
+    if (_activeUid.isEmpty ||
+        !scanResult.hasDetections ||
+        _confirmedScanIds.contains(scanResult.scanId)) {
       return false;
     }
 
@@ -69,7 +86,10 @@ class PointsProvider extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _errorMessage = 'Could not save points: $e';
+      _errorMessage = _friendlyFirebaseError(
+        e,
+        defaultPrefix: 'Could not award scan points',
+      );
       notifyListeners();
       return false;
     }
@@ -90,7 +110,10 @@ class PointsProvider extends ChangeNotifier {
       notifyListeners();
       return _vouchers.isNotEmpty ? _vouchers.first : null;
     } catch (e) {
-      _errorMessage = 'Could not redeem reward: $e';
+      _errorMessage = _friendlyFirebaseError(
+        e,
+        defaultPrefix: 'Could not redeem reward',
+      );
       notifyListeners();
       return null;
     }
@@ -109,7 +132,10 @@ class PointsProvider extends ChangeNotifier {
       _vouchers = updated.vouchers;
       notifyListeners();
     } catch (e) {
-      _errorMessage = 'Could not update voucher: $e';
+      _errorMessage = _friendlyFirebaseError(
+        e,
+        defaultPrefix: 'Could not update voucher',
+      );
       notifyListeners();
     }
   }
@@ -120,7 +146,15 @@ class PointsProvider extends ChangeNotifier {
     _history = [];
     _vouchers = [];
     _confirmedScanIds.clear();
+    _isLoading = false;
     _errorMessage = null;
     notifyListeners();
+  }
+
+  String _friendlyFirebaseError(Object error, {required String defaultPrefix}) {
+    if (error is PointsServiceException) {
+      return error.message;
+    }
+    return '$defaultPrefix: $error';
   }
 }

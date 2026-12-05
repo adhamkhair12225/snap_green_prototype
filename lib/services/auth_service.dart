@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/user_model.dart';
 import 'storage_service.dart';
@@ -14,8 +15,7 @@ class AuthResult {
   });
 }
 
-/// Authentication contract implemented with Firebase Auth,
-/// storing profile details and points locally per user UID.
+/// Authentication contract implemented with Firebase Auth + Firestore profile doc.
 abstract class AuthService {
   Future<UserModel?> restoreSession();
 
@@ -58,12 +58,18 @@ abstract class AuthService {
 
 class FirebaseAuthService implements AuthService {
   final FirebaseAuth _auth;
+  final FirebaseFirestore _firestore;
   final StorageService _storage;
 
   FirebaseAuthService(
     this._storage, {
     FirebaseAuth? auth,
-  }) : _auth = auth ?? FirebaseAuth.instance;
+    FirebaseFirestore? firestore,
+  })  : _auth = auth ?? FirebaseAuth.instance,
+        _firestore = firestore ?? FirebaseFirestore.instance;
+
+  DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
+      _firestore.collection('users').doc(uid);
 
   @override
   Future<UserModel?> restoreSession() async {
@@ -114,6 +120,17 @@ class FirebaseAuthService implements AuthService {
         phone: phone.trim(),
         pointsBalance: 0,
       );
+
+      // Save initial Firestore profile with 0 points (rules enforce pointsBalance == 0).
+      try {
+        await _userDoc(firebaseUser.uid).set({
+          ...newUser.toMap(),
+          'pointsBalance': 0,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {
+        // Keep local cache synced even if Firestore isn't provisioned yet.
+      }
 
       await _storage.saveUserProfile(newUser);
       await _storage.saveRememberMe(true);
@@ -189,6 +206,13 @@ class FirebaseAuthService implements AuthService {
     final cleanName = newUsername.trim();
     try {
       await _auth.currentUser?.updateDisplayName(cleanName);
+      await _userDoc(currentUser.uid).set(
+        {
+          'username': cleanName,
+          'usernameLower': cleanName.toLowerCase(),
+        },
+        SetOptions(merge: true),
+      );
     } catch (_) {}
 
     final updated = currentUser.copyWith(username: cleanName);
@@ -201,7 +225,15 @@ class FirebaseAuthService implements AuthService {
     required UserModel currentUser,
     required String newPhone,
   }) async {
-    final updated = currentUser.copyWith(phone: newPhone.trim());
+    final cleanPhone = newPhone.trim();
+    try {
+      await _userDoc(currentUser.uid).set(
+        {'phone': cleanPhone},
+        SetOptions(merge: true),
+      );
+    } catch (_) {}
+
+    final updated = currentUser.copyWith(phone: cleanPhone);
     await _storage.saveUserProfile(updated);
     return AuthResult(success: true, user: updated);
   }
@@ -278,6 +310,15 @@ class FirebaseAuthService implements AuthService {
   }
 
   Future<UserModel> _loadOrCreateProfile(User firebaseUser) async {
+    try {
+      final doc = await _userDoc(firebaseUser.uid).get();
+      if (doc.exists && doc.data() != null) {
+        final model = UserModel.fromMap(doc.data()!, docId: doc.id);
+        await _storage.saveUserProfile(model);
+        return model;
+      }
+    } catch (_) {}
+
     final saved = await _storage.getUserProfile(firebaseUser.uid);
     if (saved != null) return saved;
 

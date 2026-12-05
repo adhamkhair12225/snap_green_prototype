@@ -1,13 +1,15 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/detection.dart';
 import '../models/scan_result_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/points_provider.dart';
 import '../utils/constants.dart';
 import '../widgets/custom_button.dart';
 import '../widgets/custom_card.dart';
+import '../widgets/detection_overlay.dart';
 import 'recycling_guide_screen.dart';
+import 'scan_screen.dart';
 import 'scan_success_screen.dart';
 import 'usage_guide_screen.dart';
 
@@ -27,7 +29,7 @@ class _ScanResultScreenState extends State<ScanResultScreen> {
   bool _isConfirming = false;
 
   Future<void> _confirmScan() async {
-    if (_isConfirming) return;
+    if (_isConfirming || !widget.scanResult.hasDetections) return;
 
     final pointsProvider = context.read<PointsProvider>();
     final authProvider = context.read<AuthProvider>();
@@ -113,11 +115,12 @@ class _ScanResultScreenState extends State<ScanResultScreen> {
   @override
   Widget build(BuildContext context) {
     final result = widget.scanResult;
+    final hasDetections = result.hasDetections;
+    final detections = result.detections;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final secondaryColor =
         isDark ? AppColors.darkTextSecondary : AppColors.secondaryText;
-    final imageBg =
-        isDark ? AppColors.darkSurface : AppColors.lightGreen;
+    final imageBg = isDark ? AppColors.darkSurface : AppColors.lightGreen;
 
     return Scaffold(
       appBar: AppBar(
@@ -131,10 +134,10 @@ class _ScanResultScreenState extends State<ScanResultScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
                 child: Column(
                   children: [
-                    // Captured / selected image preview
+                    // Original image with bounding box overlay
                     Container(
                       width: double.infinity,
-                      height: 190,
+                      height: 220,
                       decoration: BoxDecoration(
                         color: imageBg,
                         borderRadius: BorderRadius.circular(20),
@@ -145,141 +148,266 @@ class _ScanResultScreenState extends State<ScanResultScreen> {
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: result.imagePath.isNotEmpty
-                          ? Image.file(
-                              File(result.imagePath),
-                              fit: BoxFit.cover,
-                            )
-                          : const Icon(
-                              Icons.local_drink_outlined,
-                              size: 72,
-                              color: AppColors.primaryGreen,
-                            ),
+                      child: DetectionOverlay(
+                        imagePath: result.imagePath,
+                        prediction: result.prediction,
+                        fit: BoxFit.contain,
+                      ),
                     ),
                     const SizedBox(height: 16),
 
-                    // Product title & material type
-                    Text(
-                      result.productName,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
+                    if (!hasDetections) ...[
+                      _EmptyDetectionCard(secondaryColor: secondaryColor),
+                    ] else ...[
+                      // Primary detected material & summary
+                      Text(
+                        result.productName,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      result.materialType,
-                      style: TextStyle(fontSize: 15, color: secondaryColor),
-                    ),
-                    const SizedBox(height: 10),
+                      const SizedBox(height: 4),
+                      Text(
+                        result.materialType,
+                        style: TextStyle(fontSize: 15, color: secondaryColor),
+                      ),
+                      const SizedBox(height: 12),
 
-                    // Honest prototype badge
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.darkSurfaceElevated
-                            : AppColors.lightGreen,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.center,
                         children: [
-                          Icon(
-                            Icons.science_outlined,
-                            size: 17,
-                            color: AppColors.primaryGreen,
+                          _StatusPill(
+                            icon: Icons.verified_outlined,
+                            text:
+                                '${(result.primaryConfidence * 100).toStringAsFixed(1)}% Confidence',
+                            isDark: isDark,
                           ),
-                          SizedBox(width: 6),
-                          Text(
-                            'Prototype Sample Result',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.primaryGreen,
-                            ),
+                          _StatusPill(
+                            icon: Icons.layers_outlined,
+                            text:
+                                '${result.detectionCount} ${result.detectionCount == 1 ? 'object' : 'objects'} detected',
+                            isDark: isDark,
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 14),
+                      const SizedBox(height: 14),
 
-                    // Description & recycling info card
-                    CustomCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            result.description,
-                            style: const TextStyle(fontSize: 14, height: 1.45),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            result.recyclingInfo,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: secondaryColor,
-                              height: 1.4,
+                      // Individual detection rows when 1+ objects are detected
+                      CustomCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Detected Items',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 8),
+                            ...List.generate(detections.length, (index) {
+                              final Detection item = detections[index];
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 18,
+                                      color: AppColors.primaryGreen,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${item.label} (Class ${item.classId})',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${item.confidencePercent.toStringAsFixed(1)}%',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.primaryGreen,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 14),
+                      const SizedBox(height: 12),
 
-                    // Navigation rows matching reference
-                    _ResultActionRow(
-                      icon: Icons.menu_book_rounded,
-                      title: 'Usage Guide',
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                UsageGuideScreen(scanResult: result),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    _ResultActionRow(
-                      icon: Icons.recycling_rounded,
-                      title: 'Recycling Guide',
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                RecyclingGuideScreen(scanResult: result),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    _ResultActionRow(
-                      icon: Icons.category_outlined,
-                      title: 'Commonly Used In',
-                      onTap: _showCommonlyUsedDialog,
-                    ),
+                      // Description & recycling info card
+                      CustomCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              result.description,
+                              style:
+                                  const TextStyle(fontSize: 14, height: 1.45),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              result.recyclingInfo,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: secondaryColor,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      _ResultActionRow(
+                        icon: Icons.menu_book_rounded,
+                        title: 'Usage Guide',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  UsageGuideScreen(scanResult: result),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      _ResultActionRow(
+                        icon: Icons.recycling_rounded,
+                        title: 'Recycling Guide',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  RecyclingGuideScreen(scanResult: result),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      _ResultActionRow(
+                        icon: Icons.category_outlined,
+                        title: 'Commonly Used In',
+                        onTap: _showCommonlyUsedDialog,
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
 
-            // Always-visible Confirm Scan CTA (+10 Points)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-              child: CustomButton(
-                text: 'Confirm Scan (+10 Points)',
-                icon: Icons.check_circle_outline_rounded,
-                isLoading: _isConfirming,
-                onPressed: _confirmScan,
-              ),
+              child: hasDetections
+                  ? CustomButton(
+                      text: 'Confirm Scan (+10 Points)',
+                      icon: Icons.check_circle_outline_rounded,
+                      isLoading: _isConfirming,
+                      onPressed: _confirmScan,
+                    )
+                  : CustomButton(
+                      text: 'Try Another Image',
+                      icon: Icons.camera_alt_outlined,
+                      onPressed: () {
+                        Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(builder: (_) => const ScanScreen()),
+                        );
+                      },
+                    ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _EmptyDetectionCard extends StatelessWidget {
+  final Color secondaryColor;
+
+  const _EmptyDetectionCard({required this.secondaryColor});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomCard(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.search_off_rounded,
+            size: 46,
+            color: AppColors.secondaryText,
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'No recyclable materials detected.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'No points were awarded. Try taking another photo with clearer lighting and a supported item (Plastic, Can, Cardboard, Paper, Glass).',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: secondaryColor,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final bool isDark;
+
+  const _StatusPill({
+    required this.icon,
+    required this.text,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurfaceElevated : AppColors.lightGreen,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: AppColors.primaryGreen),
+          const SizedBox(width: 6),
+          Text(
+            text,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.primaryGreen,
+            ),
+          ),
+        ],
       ),
     );
   }

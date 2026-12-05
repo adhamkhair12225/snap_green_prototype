@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/points_history_model.dart';
@@ -20,57 +19,77 @@ class PointsHistoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final history = context.watch<PointsProvider>().history;
+    final pointsProvider = context.watch<PointsProvider>();
+    final history = pointsProvider.history;
+    final isLoading = pointsProvider.isLoading;
+    final errorMessage = pointsProvider.errorMessage;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final secondaryColor =
         isDark ? AppColors.darkTextSecondary : AppColors.secondaryText;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Points History'),
+        title: const Text('Scan & Points History'),
       ),
       body: SafeArea(
-        child: history.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.history_toggle_off_rounded,
-                        size: 56,
-                        color: secondaryColor,
-                      ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'No Points History Yet',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Complete a product scan to earn your first 10 points.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 14, color: secondaryColor),
-                      ),
-                    ],
-                  ),
-                ),
+        child: isLoading && history.isEmpty
+            ? const Center(
+                child: CircularProgressIndicator(color: AppColors.primaryGreen),
               )
-            : ListView.separated(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-                itemCount: history.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final item = history[index];
-                  return _HistoryCard(
-                    item: item,
-                    formattedDate: _formatDate(item.date),
-                  );
-                },
+            : RefreshIndicator(
+                color: AppColors.primaryGreen,
+                onRefresh: pointsProvider.refreshPoints,
+                child: history.isEmpty
+                    ? ListView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 32,
+                          vertical: 80,
+                        ),
+                        children: [
+                          Icon(
+                            errorMessage != null
+                                ? Icons.cloud_off_rounded
+                                : Icons.history_toggle_off_rounded,
+                            size: 56,
+                            color: errorMessage != null
+                                ? AppColors.errorRed
+                                : secondaryColor,
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            errorMessage != null
+                                ? 'Could Not Load History'
+                                : 'No Scan History Yet',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            errorMessage ??
+                                'Scan a recyclable item to earn 10 points and see it recorded here.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: secondaryColor,
+                            ),
+                          ),
+                        ],
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+                        itemCount: history.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final item = history[index];
+                          return _HistoryCard(
+                            item: item,
+                            formattedDate: _formatDate(item.date),
+                          );
+                        },
+                      ),
               ),
       ),
     );
@@ -92,33 +111,33 @@ class _HistoryCard extends StatelessWidget {
     final secondaryColor =
         isDark ? AppColors.darkTextSecondary : AppColors.secondaryText;
 
-    final hasImageFile =
-        item.imagePath.isNotEmpty && File(item.imagePath).existsSync();
+    final String titleText = item.materialLabels.isNotEmpty
+        ? item.materialLabels.join(', ')
+        : item.productName;
+
+    final String detailsLine = item.isRedemption
+        ? item.materialType
+        : _buildScanMeta(item);
 
     return CustomCard(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              width: 56,
-              height: 56,
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
               color: isDark
                   ? AppColors.darkSurfaceElevated
                   : AppColors.lightGreen,
-              child: hasImageFile
-                  ? Image.file(
-                      File(item.imagePath),
-                      fit: BoxFit.cover,
-                    )
-                  : Icon(
-                      item.isRedemption
-                          ? Icons.card_giftcard_rounded
-                          : Icons.recycling_rounded,
-                      color: AppColors.primaryGreen,
-                      size: 28,
-                    ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              item.isRedemption
+                  ? Icons.card_giftcard_rounded
+                  : Icons.recycling_rounded,
+              color: AppColors.primaryGreen,
+              size: 26,
             ),
           ),
           const SizedBox(width: 14),
@@ -127,20 +146,28 @@ class _HistoryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  item.productName,
+                  titleText,
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                if (detailsLine.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detailsLine,
+                    style: TextStyle(fontSize: 12, color: secondaryColor),
+                  ),
+                ],
                 const SizedBox(height: 3),
                 Text(
-                  formattedDate,
-                  style: TextStyle(fontSize: 12, color: secondaryColor),
+                  '$formattedDate  •  ${item.status.toUpperCase()}',
+                  style: TextStyle(fontSize: 11, color: secondaryColor),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
@@ -165,5 +192,21 @@ class _HistoryCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  String _buildScanMeta(PointsHistoryItem item) {
+    final parts = <String>[];
+    if (item.detectionCount > 0) {
+      parts.add(
+        '${item.detectionCount} ${item.detectionCount == 1 ? 'object' : 'objects'}',
+      );
+    }
+    if (item.confidenceValues.isNotEmpty) {
+      final confText = item.confidenceValues
+          .map((c) => '${(c * 100).toStringAsFixed(1)}%')
+          .join(', ');
+      parts.add(confText);
+    }
+    return parts.join(' • ');
   }
 }

@@ -28,7 +28,7 @@ class GreenSnapApp extends StatelessWidget {
     final resolvedAuthService =
         authService ?? FirebaseAuthService(storageService);
     final resolvedPointsService =
-        pointsService ?? LocalProfilePointsService(storageService);
+        pointsService ?? FirebasePointsService();
 
     return MultiProvider(
       providers: [

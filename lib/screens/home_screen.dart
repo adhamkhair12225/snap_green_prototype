@@ -21,7 +21,10 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final points = context.watch<PointsProvider>().balance;
+    final pointsProvider = context.watch<PointsProvider>();
+    final points = pointsProvider.balance;
+    final isLoadingPoints = pointsProvider.isLoading;
+    final pointsError = pointsProvider.errorMessage;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final secondaryColor =
         isDark ? AppColors.darkTextSecondary : AppColors.secondaryText;
@@ -30,63 +33,124 @@ class HomeScreen extends StatelessWidget {
         : AppColors.lightGreen;
 
     return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Top bar with GreenSnap leaf logo and quick points badge
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const GreenSnapLogo(
-                  horizontal: true,
-                  iconSize: 28,
-                  titleFontSize: 20,
-                ),
-                InkWell(
-                  onTap: onOpenRewards,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? AppColors.darkSurface
-                          : AppColors.lightGreen,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDark
-                            ? AppColors.darkBorder
-                            : AppColors.borderLight,
+      child: RefreshIndicator(
+        color: AppColors.primaryGreen,
+        onRefresh: pointsProvider.refreshPoints,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top bar with GreenSnap leaf logo and quick points badge
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const GreenSnapLogo(
+                    horizontal: true,
+                    iconSize: 28,
+                    titleFontSize: 20,
+                  ),
+                  InkWell(
+                    onTap: onOpenRewards,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
                       ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.stars_rounded,
-                          size: 18,
-                          color: AppColors.primaryGreen,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? AppColors.darkSurface
+                            : AppColors.lightGreen,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: isDark
+                              ? AppColors.darkBorder
+                              : AppColors.borderLight,
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '$points pts',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.stars_rounded,
+                            size: 18,
                             color: AppColors.primaryGreen,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 6),
+                          if (isLoadingPoints)
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AppColors.primaryGreen,
+                              ),
+                            )
+                          else
+                            Text(
+                              '$points pts',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primaryGreen,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
+                  ),
+                ],
+              ),
+              if (pointsError != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.errorRed.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.errorRed.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.cloud_off_rounded,
+                        size: 18,
+                        color: AppColors.errorRed,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          pointsError,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.errorRed,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: pointsProvider.refreshPoints,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Retry'),
+                      ),
+                    ],
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 20),
 
             // Greeting header matching reference
             const Text(
@@ -221,11 +285,12 @@ class HomeScreen extends StatelessWidget {
             _HomeMenuRow(
               icon: Icons.stars_rounded,
               title: 'My Points',
-              trailingText: '$points pts',
+              trailingText: isLoadingPoints ? 'Loading...' : '$points pts',
               onTap: onOpenRewards,
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -5,12 +5,19 @@ import 'package:permission_handler/permission_handler.dart';
 import '../services/camera_service.dart';
 import '../services/image_picker_service.dart';
 import '../services/product_recognition_service.dart';
+import '../services/recycling_api_service.dart';
 import '../utils/constants.dart';
 import '../widgets/custom_button.dart';
+import '../widgets/scan_loading_widget.dart';
 import 'scan_result_screen.dart';
 
 class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key});
+  final ProductRecognitionService? recognitionService;
+
+  const ScanScreen({
+    super.key,
+    this.recognitionService,
+  });
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
@@ -19,11 +26,11 @@ class ScanScreen extends StatefulWidget {
 class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   final CameraService _cameraService = CameraService();
   final ImagePickerService _galleryService = ImagePickerService();
-  final ProductRecognitionService _recognitionService =
-      PrototypeProductRecognitionService();
+  late final ProductRecognitionService _recognitionService;
 
   CameraStatus _cameraStatus = CameraStatus.loading;
   String? _selectedImagePath;
+  String? _apiErrorMessage;
   bool _isCapturing = false;
   bool _isAnalyzing = false;
   bool _isFromGallery = false;
@@ -31,6 +38,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _recognitionService =
+        widget.recognitionService ?? ApiProductRecognitionService();
     WidgetsBinding.instance.addObserver(this);
     _initCamera();
   }
@@ -54,7 +63,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _capturePhoto() async {
-    if (_isCapturing || _cameraStatus != CameraStatus.ready) return;
+    if (_isCapturing || _isAnalyzing || _cameraStatus != CameraStatus.ready) {
+      return;
+    }
     setState(() => _isCapturing = true);
 
     final path = await _cameraService.takePicture();
@@ -62,8 +73,20 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
     setState(() => _isCapturing = false);
     if (path != null) {
+      final validationError =
+          await RecyclingApiService.validateImageFile(path);
+      if (!mounted) return;
+
+      if (validationError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(validationError)),
+        );
+        return;
+      }
+
       setState(() {
         _selectedImagePath = path;
+        _apiErrorMessage = null;
         _isFromGallery = false;
       });
     } else {
@@ -76,6 +99,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pickFromGallery() async {
+    if (_isAnalyzing) return;
     final result = await _galleryService.pickFromGallery();
     if (!mounted) return;
 
@@ -100,6 +124,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     if (result.imagePath != null) {
       setState(() {
         _selectedImagePath = result.imagePath;
+        _apiErrorMessage = null;
         _isFromGallery = true;
       });
     }
@@ -131,11 +156,18 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   }
 
   void _retakeOrReselect() {
+    if (_isAnalyzing) return;
     if (_isFromGallery) {
-      setState(() => _selectedImagePath = null);
+      setState(() {
+        _selectedImagePath = null;
+        _apiErrorMessage = null;
+      });
       _pickFromGallery();
     } else {
-      setState(() => _selectedImagePath = null);
+      setState(() {
+        _selectedImagePath = null;
+        _apiErrorMessage = null;
+      });
     }
   }
 
@@ -143,16 +175,34 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     final imagePath = _selectedImagePath;
     if (imagePath == null || _isAnalyzing) return;
 
-    setState(() => _isAnalyzing = true);
-    final result = await _recognitionService.recognizeProduct(imagePath);
-    if (!mounted) return;
+    setState(() {
+      _isAnalyzing = true;
+      _apiErrorMessage = null;
+    });
 
-    setState(() => _isAnalyzing = false);
-    await Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => ScanResultScreen(scanResult: result),
-      ),
-    );
+    try {
+      final result = await _recognitionService.recognizeProduct(imagePath);
+      if (!mounted) return;
+
+      setState(() => _isAnalyzing = false);
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => ScanResultScreen(scanResult: result),
+        ),
+      );
+    } on RecyclingApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isAnalyzing = false;
+        _apiErrorMessage = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isAnalyzing = false;
+        _apiErrorMessage = 'Could not analyze the image: $e';
+      });
+    }
   }
 
   @override
@@ -377,52 +427,99 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         title: const Text('Confirm Photo'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () {
-            setState(() => _selectedImagePath = null);
-          },
+          onPressed: _isAnalyzing
+              ? null
+              : () {
+                  setState(() {
+                    _selectedImagePath = null;
+                    _apiErrorMessage = null;
+                  });
+                },
         ),
       ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    width: double.infinity,
-                    color: Colors.black12,
-                    child: Image.file(
-                      File(_selectedImagePath!),
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
                 children: [
                   Expanded(
-                    child: CustomButton(
-                      text: _isFromGallery ? 'Choose Another' : 'Retake',
-                      isOutlined: true,
-                      onPressed: _isAnalyzing ? null : _retakeOrReselect,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        width: double.infinity,
+                        color: Colors.black12,
+                        child: Image.file(
+                          File(_selectedImagePath!),
+                          fit: BoxFit.contain,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: CustomButton(
-                      text: 'Confirm Photo',
-                      isLoading: _isAnalyzing,
-                      onPressed: _confirmAndAnalyze,
+                  if (_apiErrorMessage != null) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: AppColors.errorRed.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppColors.errorRed.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: AppColors.errorRed,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              _apiErrorMessage!,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.errorRed,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                  ],
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CustomButton(
+                          text: _isFromGallery ? 'Choose Another' : 'Retake',
+                          isOutlined: true,
+                          onPressed: _isAnalyzing ? null : _retakeOrReselect,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: CustomButton(
+                          text: _apiErrorMessage != null
+                              ? 'Retry Scan'
+                              : 'Confirm Photo',
+                          isLoading: _isAnalyzing,
+                          onPressed: _isAnalyzing ? null : _confirmAndAnalyze,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
+          if (_isAnalyzing) const ScanLoadingWidget(),
+        ],
       ),
     );
   }
