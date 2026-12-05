@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "851599697685",
+    "project_id": "greensnapprototype",
+    "storage_bucket": "greensnapprototype.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:851599697685:android:ade1b23e31552b94b62b1c",
+        "android_client_info": {
+          "package_name": "com.example.prototype"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD9R2oMAKJFYWN_mRrJMJ9_4OYEHKYGjfY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
